@@ -101,7 +101,7 @@ After=network.target
 [Service]
 Type=simple
 # Listens on port 2000, links it to /dev/ttyESP0, and enables TCP keepalives to drop dead ghost links
-ExecStart=/usr/bin/socat -d -d PTY,link=/dev/ttyESP0,raw,echo=0,mode=660,group=dialout TCP-LISTEN:2000,reuseaddr,keepalive,keepidle=10,keepintvl=5,keepcnt=3
+ExecStart=/usr/bin/socat -d -d PTY,link=/dev/ttyESP0,raw,echo=0,mode=660,group=dialout TCP-LISTEN:2000,reuseaddr,fork,max-children=1,keepalive,keepidle=10,keepintvl=10,keepcnt=3
 Restart=always
 RestartSec=5
 
