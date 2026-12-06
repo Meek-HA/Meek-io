@@ -1,3 +1,26 @@
+Zigbee2MQTT stack
+------------------------------------
+services:
+    zigbee2mqtt:
+        container_name: zigbee2mqtt
+        image: ghcr.io/koenkk/zigbee2mqtt:latest
+        restart: 'no'
+        volumes:
+            - /meek-io/zigbee2mqtt:/app/data
+            - /run/udev:/run/udev:ro
+        ports:
+            - 8080:8080
+        environment:
+            - TZ=Europe/Berlin
+        networks:
+            - iot-network
+
+networks:
+    iot-network:
+        external: true
+------------------------------------
+
+
 nano /etc/systemd/system/esp32-serial-bridge.service
 ------------------------------------
 [Unit]
