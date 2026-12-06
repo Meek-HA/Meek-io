@@ -1,0 +1,97 @@
+nano /etc/systemd/system/esp32-serial-bridge.service
+------------------------------------
+[Unit]
+Description=ESP32 Zigbee TCP relay
+After=network.target docker.service
+
+[Service]
+ExecStart=/usr/bin/python3 /meek-io/meek/zigbee-relay.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+------------------------------------
+
+nano /meek-io/meek/zigbee-relay.py
+------------------------------------
+#!/usr/bin/env python3
+import asyncio, socket
+
+ESP_BIND = ("0.0.0.0", 2000)      # ESP32 connects here
+Z2M_BIND = ("172.20.0.1", 2001)   # Z2M connects here
+
+state = {"esp": None, "z2m": None}
+
+def tune(writer):
+    s = writer.get_extra_info("socket")
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 10)
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+
+async def handle(role, other, reader, writer):
+    tune(writer)
+    old = state[role]
+    state[role] = writer
+    if old is not None:          # newest connection wins, drop the ghost
+        old.close()
+    print(f"{role} connected: {writer.get_extra_info('peername')}", flush=True)
+    try:
+        while data := await reader.read(4096):
+            peer = state[other]
+            if peer is not None:     # no peer right now: drop the bytes
+                try:
+                    peer.write(data)
+                except Exception:
+                    pass
+    except OSError:
+        pass
+    finally:
+        if state[role] is writer:
+            state[role] = None
+        writer.close()
+        print(f"{role} disconnected", flush=True)
+
+async def main():
+    esp = await asyncio.start_server(
+        lambda r, w: handle("esp", "z2m", r, w), *ESP_BIND)
+    z2m = await asyncio.start_server(
+        lambda r, w: handle("z2m", "esp", r, w), *Z2M_BIND)
+    async with esp, z2m:
+        await asyncio.gather(esp.serve_forever(), z2m.serve_forever())
+
+asyncio.run(main())
+------------------------------------
+chmod +x /meek-io/meek/zigbee-relay.py
+systemctl daemon-reload
+systemctl restart esp32-serial-bridge
+journalctl -u esp32-serial-bridge -f
+
+nano /meek-io/zigbee2mqtt/configuration.yaml
+------------------------------------
+mqtt:
+  base_topic: zigbee2mqtt
+  server: mqtt://mosquitto:1883
+  version: 5
+  enable_external_js: false
+frontend:
+  enabled: true
+  port: 8080
+  base_url: /zigbee
+homeassistant:
+  enabled: true
+onboarding: false
+serial:
+  port: tcp://172.20.0.1:2001
+  adapter: zstack
+advanced:
+    channel: 11
+    network_key: GENERATE
+    pan_id: GENERATE
+    ext_pan_id: GENERATE
+------------------------------------
+
+Automation Home Assistant
+------------------------------------
