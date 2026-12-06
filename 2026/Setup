@@ -31,7 +31,7 @@ shell_command:
 command_line:
   - sensor:
       name: "zigbee.meek-io.com"
-      unique_id: host_ip_last_octet
+      unique_id: zigbee.meek-io.com
       command: "awk -F'.' 'NF {print $4}' /commands/settings/host-ip.txt | tr -d '[:space:]'"
       scan_interval: 360
 ----------------------------
