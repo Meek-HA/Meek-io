@@ -26,6 +26,14 @@ nano /meek-io/home-assistant/configuration.yaml
 ----------------------------
 shell_command:
   create_zigbee_start_file: "touch /commands/Zigbee2MQTT-Start"
+  create_zigbee_stop_file: "touch /commands/Zigbee2MQTT-Stop"
+
+command_line:
+  - sensor:
+      name: "zigbee.meek-io.com"
+      unique_id: host_ip_last_octet
+      command: "awk -F'.' 'NF {print $4}' /commands/settings/host-ip.txt | tr -d '[:space:]'"
+      scan_interval: 360
 ----------------------------
 Install hacks (docker HA enviroment):
 ----------------------------
