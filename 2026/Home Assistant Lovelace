@@ -89,3 +89,59 @@ cards:
     vertical: false
     features_position: bottom
 column_span: 1
+
+--------------------------------------------
+RADAR SENSOR
+--------------------------------------------
+
+
+type: grid
+cards:
+  - type: heading
+    icon: mdi:signal-distance-variant
+    heading: Distance
+    badges:
+      - type: entity
+        entity: select.meek_mt3_81ccf4_radar_distance_resolution
+      - type: entity
+        entity: sensor.meek_mt3_81ccf4_radar_detection_distance
+        tap_action:
+          action: more-info
+      - type: entity
+        entity: sensor.meek_mt3_81ccf4_radar_moving_distance
+        icon: mdi:run-fast
+        tap_action:
+          action: more-info
+      - type: entity
+        entity: sensor.meek_mt3_81ccf4_radar_still_distance
+        icon: mdi:human-male
+        tap_action:
+          action: more-info
+  - type: history-graph
+    entities:
+      - entity: sensor.meek_mt3_81ccf4_radar_detection_distance
+        name: Detection distance
+      - entity: sensor.meek_mt3_81ccf4_radar_moving_distance
+        name: Moving distance
+      - entity: sensor.meek_mt3_81ccf4_radar_still_distance
+        name: Still distance
+    hours_to_show: 0.05
+  - type: heading
+    icon: mdi:help
+    heading_style: title
+    heading: Diagnostics
+  - type: tile
+    entity: sensor.meek_mt3_81ccf4_wifi_signal
+    name: Internal temperature
+    vertical: false
+    features_position: bottom
+  - type: tile
+    entity: sensor.meek_mt3_81ccf4_uptime
+    name: Uptime
+    vertical: false
+    features_position: bottom
+  - type: tile
+    entity: sensor.meek_mt3_81ccf4_wifi_signal_dbm
+    name: WiFi RSSI
+    vertical: false
+    features_position: bottom
