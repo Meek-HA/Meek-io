@@ -1,0 +1,91 @@
+--------------------------------------------
+RADAR SENSOR
+--------------------------------------------
+type: grid
+cards:
+  - type: heading
+    heading: Detection
+    heading_style: title
+    icon: mdi:account
+    badges:
+      - type: entity
+        show_state: true
+        show_icon: true
+        entity: binary_sensor.meek_mt3_81ccf4_radar_presence
+        name: Presence
+        color: state
+        state_content: name
+        tap_action:
+          action: more-info
+      - type: entity
+        show_state: true
+        show_icon: true
+        entity: binary_sensor.meek_mt3_81ccf4_radar_moving_target
+        name: Moving
+        icon: mdi:run-fast
+        color: state
+        state_content: name
+        tap_action:
+          action: more-info
+      - type: entity
+        show_state: true
+        show_icon: true
+        entity: binary_sensor.meek_mt3_81ccf4_radar_still_target
+        name: Still
+        icon: mdi:human-male
+        color: state
+        state_content: name
+        tap_action:
+          action: more-info
+  - type: history-graph
+    entities:
+      - entity: binary_sensor.meek_mt3_81ccf4_radar_presence
+        name: Presence
+      - entity: binary_sensor.meek_mt3_81ccf4_radar_moving_target
+        name: Moving
+      - entity: binary_sensor.meek_mt3_81ccf4_radar_still_target
+        name: Still
+    hours_to_show: 0.05
+  - type: heading
+    icon: mdi:cog
+    heading: Configuration
+    heading_style: title
+  - type: tile
+    entity: number.meek_mt3_81ccf4_radar_presence_timeout
+    name: Timeout
+    icon: mdi:timer
+    vertical: false
+    features:
+      - type: numeric-input
+        style: buttons
+    features_position: inline
+  - type: tile
+    entity: number.meek_mt3_81ccf4_radar_max_move_gate
+    name: Max moving gate
+    icon: mdi:gate
+    vertical: false
+    features:
+      - style: slider
+        type: numeric-input
+    features_position: inline
+  - type: tile
+    entity: number.meek_mt3_81ccf4_radar_max_still_gate
+    name: Max still gate
+    icon: mdi:gate
+    vertical: false
+    features:
+      - style: slider
+        type: numeric-input
+    features_position: inline
+  - type: tile
+    entity: switch.meek_mt3_81ccf4_radar_engineering_mode
+    name: Engineering mode
+    vertical: false
+    features_position: bottom
+  - type: tile
+    entity: switch.meek_mt3_81ccf4_radar_enabled
+    name: Query params
+    hide_state: true
+    vertical: false
+    features_position: bottom
+column_span: 1
