@@ -105,6 +105,8 @@ frontend:
   base_url: /zigbee
 homeassistant:
   enabled: true
+  experimental_event_entities: true
+  legacy_action_sensor: true
 onboarding: false
 serial:
   port: tcp://172.20.0.1:2001
