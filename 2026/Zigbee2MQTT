@@ -31,6 +31,7 @@ After=network.target docker.service
 ExecStart=/usr/bin/python3 /meek-io/meek/zigbee-relay.py
 Restart=always
 RestartSec=3
+EnvironmentFile=/etc/zigbee-relay.env
 
 [Install]
 WantedBy=multi-user.target
