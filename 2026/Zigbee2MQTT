@@ -40,12 +40,217 @@ WantedBy=multi-user.target
 nano /meek-io/meek/zigbee-relay.py
 ------------------------------------
 #!/usr/bin/env python3
-import asyncio, socket
+"""Adds a `handshake:` option to ESPHome's native uart_tcp component.
+
+In client mode the ESP then sends "<handshake>\n" as the very first bytes of every
+new TCP connection, before any UART data. The relay uses it to tell your ESP32
+from internet scanners.
+
+Usage (run where ESPHome is installed, e.g. in the ESPHome container/add-on):
+
+    python3 patch_uart_tcp.py /config/components
+
+Optional second argument: the directory of a stock uart_tcp component to patch instead
+of the installed one.
+
+It copies the uart_tcp component of the INSTALLED ESPHome version to
+/config/components/uart_tcp and patches the copy. Every edit is anchored on the
+stock text and the script stops with an error if an anchor is not found exactly
+once (for example because a future ESPHome version changed the file), so it never
+produces a half-patched component.
+
+Re-run it after every ESPHome update, so the local copy follows the new version.
+"""
+import os
+import shutil
+import sys
+
+
+def patch(path, edits):
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    for old, new in edits:
+        count = text.count(old)
+        if count != 1:
+            sys.exit(f"ERROR: anchor found {count}x (need exactly 1) in {path}:\n{old}")
+        text = text.replace(old, new)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__)
+    dest_root = sys.argv[1]
+
+    if len(sys.argv) == 3:
+        src = sys.argv[2]   # optional: path of a stock uart_tcp component directory
+    else:
+        import esphome
+
+        src = os.path.join(os.path.dirname(esphome.__file__), "components", "uart_tcp")
+    if not os.path.isdir(src):
+        sys.exit(f"ERROR: {src} not found; this ESPHome version has no uart_tcp.")
+    dest = os.path.join(dest_root, "uart_tcp")
+    if os.path.exists(dest):
+        shutil.rmtree(dest)
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__"))
+
+    # ---- __init__.py: new option `handshake` ---------------------------------
+    patch(
+        os.path.join(dest, "__init__.py"),
+        [
+            (
+                'CONF_UART_TCP_ID = "uart_tcp_id"\n',
+                'CONF_UART_TCP_ID = "uart_tcp_id"\n'
+                'CONF_HANDSHAKE = "handshake"\n'
+                "\n"
+                "\n"
+                "def _handshake(value):\n"
+                "    value = cv.string_strict(value)\n"
+                "    if not 8 <= len(value) <= 90:\n"
+                '        raise cv.Invalid("handshake must be 8 to 90 characters long")\n'
+                "    if any(not (33 <= ord(c) <= 126) for c in value):\n"
+                "        raise cv.Invalid(\n"
+                '            "handshake may only contain printable ASCII without spaces"\n'
+                "        )\n"
+                "    return value\n",
+            ),
+            (
+                "        cv.Required(CONF_PORT): cv.port,\n",
+                "        cv.Required(CONF_PORT): cv.port,\n"
+                "        cv.Optional(CONF_HANDSHAKE): _handshake,\n",
+            ),
+            (
+                "    cg.add(var.set_port(config[CONF_PORT]))\n",
+                "    cg.add(var.set_port(config[CONF_PORT]))\n"
+                "    if (handshake := config.get(CONF_HANDSHAKE)) is not None:\n"
+                "        cg.add(var.set_handshake(handshake))\n",
+            ),
+        ],
+    )
+
+    # ---- uart_tcp.h ---------------------------------------------------------------
+    patch(
+        os.path.join(dest, "uart_tcp.h"),
+        [
+            (
+                "  void set_reconnect_interval(uint32_t ms) { this->link_.set_reconnect_interval(ms); }\n",
+                "  void set_reconnect_interval(uint32_t ms) { this->link_.set_reconnect_interval(ms); }\n"
+                "  void set_handshake(const char *line) { this->handshake_ = line; }\n",
+            ),
+            (
+                "  void discard_uart_();\n",
+                "  void discard_uart_();\n  void send_handshake_();\n",
+            ),
+            (
+                "  bool server_{false};\n",
+                "  bool server_{false};\n"
+                "  // Sent as the first line of every client connection; nullptr = off.\n"
+                "  const char *handshake_{nullptr};\n",
+            ),
+        ],
+    )
+
+    # ---- uart_tcp.cpp -------------------------------------------------------------
+    patch(
+        os.path.join(dest, "uart_tcp.cpp"),
+        [
+            (
+                "#include <cinttypes>\n",
+                "#include <cinttypes>\n#include <cstring>\n",
+            ),
+            (
+                "    // The driver kept whatever arrived while the link was down.\n"
+                "    this->discard_uart_();\n",
+                "    // The driver kept whatever arrived while the link was down.\n"
+                "    this->discard_uart_();\n"
+                "    // Must be the first bytes in the send buffer of this connection.\n"
+                "    this->send_handshake_();\n",
+            ),
+            (
+                "void UartTcp::read_socket_() {\n",
+                "void UartTcp::send_handshake_() {\n"
+                "  // Client role only: the first line on a new connection identifies this device.\n"
+                "  if (this->server_ || this->handshake_ == nullptr) {\n"
+                "    return;\n"
+                "  }\n"
+                "  uint8_t line[96];\n"
+                "  size_t len = std::strlen(this->handshake_);\n"
+                "  if (len == 0 || len >= sizeof(line)) {\n"
+                '    ESP_LOGW(TAG, "Handshake ignored: length must be 1 to %u", (unsigned) (sizeof(line) - 1));\n'
+                "    return;\n"
+                "  }\n"
+                "  std::memcpy(line, this->handshake_, len);\n"
+                "  line[len] = '\\n';\n"
+                "  if (this->link_.queue(line, len + 1) != len + 1) {\n"
+                '    ESP_LOGW(TAG, "Handshake does not fit the send buffer");\n'
+                "  }\n"
+                "}\n"
+                "\n"
+                "void UartTcp::read_socket_() {\n",
+            ),
+        ],
+    )
+
+    print(f"OK: patched copy written to {dest}")
+    print("Next: add 'uart_tcp' to external_components and 'handshake: !secret zigbee_keyword' to uart_tcp.")
+
+
+if __name__ == "__main__":
+    main()
+
+
+
+Script to be run in ESPHome container to enable UART validation
+----------------------------------
+#!/usr/bin/env python3
+"""ESP32 <-> Zigbee2MQTT TCP relay with keyword authentication.
+
+The ESP32 connects to ESP_BIND and must send "<keyword>\\n" as its first line.
+Only then does it become the active ESP link (replacing an older one). Everything
+else (scanners, wrong keyword, silence for AUTH_TIMEOUT seconds) is closed without
+ever touching the active link or Zigbee2MQTT.
+
+Zigbee2MQTT connects to Z2M_BIND (plain, no keyword: bind it to the docker gateway).
+
+The keyword is read from the environment variable ZIGBEE_KEYWORD (systemd:
+EnvironmentFile=/etc/zigbee-relay.env).
+"""
+import asyncio
+import hmac
+import os
+import socket
+import sys
+import time
 
 ESP_BIND = ("0.0.0.0", 2000)      # ESP32 connects here
 Z2M_BIND = ("172.20.0.1", 2001)   # Z2M connects here
+AUTH_TIMEOUT = 5                  # seconds the ESP32 has to send the keyword
+MAX_PENDING = 8                   # max. simultaneous unauthenticated connections
+LOG_EVERY = 60                    # log a rejected IP at most once per this many seconds
+
+KEYWORD = os.environ.get("ZIGBEE_KEYWORD", "").encode()
+if len(KEYWORD) < 8:
+    sys.exit("ZIGBEE_KEYWORD is missing or shorter than 8 characters")
 
 state = {"esp": None, "z2m": None}
+pending = 0
+last_logged = {}
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def log_rejected(ip, why):
+    now = time.monotonic()
+    if now - last_logged.get(ip, -LOG_EVERY) >= LOG_EVERY:
+        last_logged[ip] = now
+        log(f"rejected {ip}: {why}")
+    if len(last_logged) > 1000:
+        last_logged.clear()
+
 
 def tune(writer):
     s = writer.get_extra_info("socket")
@@ -55,17 +260,30 @@ def tune(writer):
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
 
-async def handle(role, other, reader, writer):
-    tune(writer)
+
+async def authenticate(reader):
+    """True only if the first line is exactly the keyword."""
+    try:
+        line = await asyncio.wait_for(reader.readuntil(b"\n"), AUTH_TIMEOUT)
+    except asyncio.TimeoutError:
+        return False, "no keyword within %ds" % AUTH_TIMEOUT
+    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, OSError):
+        return False, "closed or sent garbage before the keyword"
+    if hmac.compare_digest(line.rstrip(b"\r\n"), KEYWORD):
+        return True, ""
+    return False, "wrong keyword"
+
+
+async def relay(role, other, reader, writer):
     old = state[role]
     state[role] = writer
-    if old is not None:          # newest connection wins, drop the ghost
+    if old is not None and old is not writer:   # newest authenticated connection wins
         old.close()
-    print(f"{role} connected: {writer.get_extra_info('peername')}", flush=True)
+    log(f"{role} connected: {writer.get_extra_info('peername')}")
     try:
         while data := await reader.read(4096):
             peer = state[other]
-            if peer is not None:     # no peer right now: drop the bytes
+            if peer is not None:        # no peer right now: drop the bytes
                 try:
                     peer.write(data)
                 except Exception:
@@ -76,17 +294,53 @@ async def handle(role, other, reader, writer):
         if state[role] is writer:
             state[role] = None
         writer.close()
-        print(f"{role} disconnected", flush=True)
+        log(f"{role} disconnected")
+
+
+async def handle_esp(reader, writer):
+    global pending
+    peer_ip = (writer.get_extra_info("peername") or ("?",))[0]
+    if pending >= MAX_PENDING:
+        log_rejected(peer_ip, "too many unauthenticated connections")
+        writer.close()
+        return
+    pending += 1
+    try:
+        tune(writer)
+        ok, why = await authenticate(reader)
+    except Exception:
+        ok, why = False, "error during handshake"
+    finally:
+        pending -= 1
+    if not ok:
+        log_rejected(peer_ip, why)
+        writer.close()
+        return
+    await relay("esp", "z2m", reader, writer)
+
+
+async def handle_z2m(reader, writer):
+    tune(writer)
+    await relay("z2m", "esp", reader, writer)
+
 
 async def main():
-    esp = await asyncio.start_server(
-        lambda r, w: handle("esp", "z2m", r, w), *ESP_BIND)
-    z2m = await asyncio.start_server(
-        lambda r, w: handle("z2m", "esp", r, w), *Z2M_BIND)
+    # limit: the keyword line must fit; anything longer is rejected as garbage
+    esp = await asyncio.start_server(handle_esp, *ESP_BIND, limit=1024)
+    z2m = await asyncio.start_server(handle_z2m, *Z2M_BIND)
     async with esp, z2m:
         await asyncio.gather(esp.serve_forever(), z2m.serve_forever())
 
+
 asyncio.run(main())
+
+------------------------------------
+
+echo 'ZIGBEE_KEYWORD=<your keyword>' > /etc/zigbee-relay.env
+chmod 600 /etc/zigbee-relay.env
+
+
+
 ------------------------------------
 chmod +x /meek-io/meek/zigbee-relay.py
 systemctl daemon-reload
